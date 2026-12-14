@@ -36,12 +36,6 @@ class hotdata(Destination[HotdataClientConfiguration, "HotdataJobClient"]):
         caps = DestinationCapabilitiesContext()
         caps.preferred_loader_file_format = "parquet"
         caps.supported_loader_file_formats = ["parquet"]
-        # dlt starts a new load file once one passes this many bytes, unless the
-        # user sets file_max_bytes. Left unset, dlt writes every row of a table
-        # into one file per load, so a backfill becomes one upload and one load
-        # of the whole day. Each file is one load and one server commit, so this
-        # keeps both at a size a retry can redo cheaply.
-        caps.recommended_file_size = 128 * 1024 * 1024
         caps.preferred_staging_file_format = None
         caps.supported_staging_file_formats = []
         # "sequential", not "table-sequential": the managed-database load API

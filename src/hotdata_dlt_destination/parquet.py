@@ -8,12 +8,11 @@ import pyarrow.parquet as pq
 
 # Decoded bytes per batch when a load file has to be read row by row.
 BATCH_TARGET_BYTES = 64 * 1024 * 1024
-# The footer gives encoded sizes, which understate decoded width for
-# dictionary- or RLE-encoded data, so the first row group is read at no more
-# than this many rows: no more than a page of the source holds anyway, since
-# pyarrow's writer (and dlt's) checks its page size every 1024 rows.
-FIRST_BATCH_MAX_ROWS = 1024
-MAX_BATCH_ROWS = 65536
+# The most rows a batch holds. pyarrow's writer (and dlt's) checks its page
+# size every 1024 rows, so a reader already holds up to that many rows of each
+# column at once; capping the batch there adds no new floor, and bounds a row
+# group whose decoded width the footer understates (dictionary or RLE data).
+MAX_BATCH_ROWS = 1024
 # Rows per page check for files this destination writes, so a page of wide rows
 # stays near the 1 MiB page size instead of growing to 1024 rows.
 WRITE_BATCH_ROWS = 64
@@ -34,8 +33,8 @@ def read_whole_file(path: str | Path) -> pa.Table:
     return pq.read_table(Path(path))
 
 
-def _rows_for(per_row_bytes: int, target_bytes: int) -> int:
-    return max(1, min(MAX_BATCH_ROWS, target_bytes // max(1, per_row_bytes)))
+def _rows_for(per_row_bytes: float, target_bytes: int) -> int:
+    return max(1, min(MAX_BATCH_ROWS, int(target_bytes // max(1.0, per_row_bytes))))
 
 
 def iter_bounded_batches(
@@ -43,25 +42,25 @@ def iter_bounded_batches(
 ) -> Iterator[pa.RecordBatch]:
     """Yield ``source``'s rows in batches of about ``target_bytes`` decoded.
 
-    The first row group's batch size comes from the footer, capped at
-    ``FIRST_BATCH_MAX_ROWS``; each later row group's from the decoded width of
-    the batches already read. A reader also holds one page per column of the
-    source, so memory is about one batch plus a page per column, whatever the
-    file's size.
+    Each row group is sized from its own footer width, scaled by the most any
+    row group read so far has decoded to per footer byte, and never above
+    ``MAX_BATCH_ROWS``: a narrow row group does not size a wide one after it.
+    A reader also holds one page per column of the source, up to 1024 rows, so
+    memory is a few batches plus a page per column, whatever the file's size.
     """
     meta = source.metadata
-    if meta.num_rows == 0:
-        return
-    encoded = sum(meta.row_group(i).total_byte_size for i in range(meta.num_row_groups))
-    rows = min(FIRST_BATCH_MAX_ROWS, _rows_for(encoded // meta.num_rows, target_bytes))
-    seen_rows = seen_bytes = 0
+    ratio = 1.0  # decoded bytes per footer byte, the most seen so far
     for group in range(meta.num_row_groups):
+        info = meta.row_group(group)
+        if info.num_rows == 0:
+            continue
+        footer_width = max(1, info.total_byte_size) / info.num_rows
+        rows = _rows_for(footer_width * ratio, target_bytes)
+        decoded = 0
         for batch in source.iter_batches(batch_size=rows, row_groups=[group]):
-            seen_rows += batch.num_rows
-            seen_bytes += batch.nbytes
+            decoded += batch.nbytes
             yield batch
-        if seen_rows:
-            rows = _rows_for(seen_bytes // seen_rows, target_bytes)
+        ratio = max(ratio, decoded / max(1, info.total_byte_size))
 
 
 class BatchedWriter:

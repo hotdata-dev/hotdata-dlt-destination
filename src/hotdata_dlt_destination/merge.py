@@ -62,7 +62,9 @@ def resolve_hard_delete_column(table: TTableSchema) -> str | None:
     return get_first_column_name_with_prop(table, "hard_delete")
 
 
-def _hard_delete_mask(table: pa.Table | pa.RecordBatch, column: str) -> pa.Array:
+def _hard_delete_mask(
+    table: pa.Table | pa.RecordBatch, column: str
+) -> pa.Array | pa.ChunkedArray:
     # dlt's rule: a bool hard-delete column deletes the row on True; a column of
     # any other type deletes on NOT NULL. A null in a bool column is not a delete.
     col = table.column(column)
