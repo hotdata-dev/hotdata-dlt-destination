@@ -473,7 +473,15 @@ Each pipeline run:
 2. The Parquet file is uploaded to Hotdata
 3. `load_managed_table` applies it with a native load mode
 
-`replace` and `append` apply the uploaded batch directly. `merge` maps to a native `upsert` — the server matches rows by the table's declared key (from your resource's `primary_key`, declared on the table at setup) and updates the matches while inserting the rest — with no full-table read. Only `insert-only`, and a `merge` on a table without a resolvable `primary_key`, still read the current contents, combine in Python (falling back to dlt's `_dlt_id`), and replace. This is all transparent — your resource just yields rows.
+`replace` and `append` upload dlt's Parquet file as it is. `merge` maps to a native `upsert` — the server matches rows by the table's declared key (from your resource's `primary_key`, declared on the table at setup) and updates the matches while inserting the rest — with no full-table read. A `hard_delete` column splits each file, a batch at a time, into an `upsert` of the live rows and a `delete` of the flagged keys. Only `insert-only`, and a `merge` on a table without a resolvable `primary_key`, still read the current contents, combine in Python (falling back to dlt's `_dlt_id`), and replace. This is all transparent — your resource just yields rows.
+
+**Large loads.** Apart from those client-side combines, the destination's memory does not grow with the size of a load: it uploads dlt's files as they are, and a `hard_delete` split holds a few 64 MB batches plus one page per column of dlt's file, which pyarrow fills to at most 1,024 rows. dlt itself holds `buffer_max_items` rows (5,000 by default) in memory before it writes them as one Parquet row group, so for wide rows lower it: at 360 KB a row, 5,000 rows is about 1.8 GB. Each dlt file is one upload and one load; `file_max_bytes` splits a table's load into several, but then each is loaded on its own, so a `replace` that fails partway leaves the files loaded so far, and a key repeated across files of one `merge` keeps the row of whichever file loads last.
+
+```toml
+# .dlt/config.toml
+[data_writer]
+buffer_max_items = 500
+```
 
 The destination preserves dlt's native `_dlt_id` / `_dlt_load_id` columns and persists dlt's schema-version, load, and pipeline-state tables in the instant database so incremental sources can restore their state on the next run. No extra columns are added.
 

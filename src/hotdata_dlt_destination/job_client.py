@@ -66,9 +66,13 @@ from hotdata_dlt_destination.merge import (
     resolve_merge_strategy,
     resolve_primary_key,
     resolve_write_disposition,
-    split_hard_delete,
+    split_hard_delete_file,
 )
-from hotdata_dlt_destination.parquet import write_table_parquet
+from hotdata_dlt_destination.parquet import (
+    open_parquet,
+    read_whole_file,
+    write_table_parquet,
+)
 
 if TYPE_CHECKING:
     from hotdata_dlt_destination.sql_client import HotdataSqlClient
@@ -278,8 +282,6 @@ class HotdataLoadJob(RunnableLoadJob):
         self._table_schema = table_schema
 
     def run(self) -> None:
-        from dlt.common.libs.pyarrow import pyarrow
-
         contract = TableContract.from_table_schema(
             self._table_schema,
             database_name=self._config.database_name,
@@ -292,17 +294,23 @@ class HotdataLoadJob(RunnableLoadJob):
         strategy = resolve_merge_strategy(self._table_schema) if disposition == "merge" else None
         is_insert_only = strategy == "insert-only"
 
-        batch_table = pyarrow.parquet.read_table(self._file_path)
+        # Only the footer is read here. The native paths upload dlt's file as it
+        # is, so the job's memory does not grow with the file: a load file can
+        # decode to more than the machine holds.
+        with open_parquet(self._file_path) as footer:
+            file_schema = footer.schema_arrow
+            num_rows = footer.metadata.num_rows
+        column_names = file_schema.names
         logger.info(
             "load: %s <- %s (%s rows)",
             contract.table_name,
             os.path.basename(self._file_path),
-            f"{batch_table.num_rows:,}",
+            f"{num_rows:,}",
         )
 
         # dlt marks rows to remove (rather than upsert) via a hard_delete column.
         hard_delete_column = resolve_hard_delete_column(self._table_schema)
-        if hard_delete_column is not None and hard_delete_column not in batch_table.column_names:
+        if hard_delete_column is not None and hard_delete_column not in column_names:
             hard_delete_column = None
         if hard_delete_column is not None and primary_key and hard_delete_column in primary_key:
             # A key column can't double as the delete flag — the delete would then
@@ -323,26 +331,46 @@ class HotdataLoadJob(RunnableLoadJob):
         else:
             keys = {contract.table_name: primary_key} if primary_key else {}
 
+        def _load_file(api: HotdataClient, parquet_path: str, mode: str) -> None:
+            upload_id = api.upload_parquet(parquet_path)
+            api.load_managed_table(
+                contract.table_name,
+                schema=contract.schema,
+                upload_id=upload_id,
+                mode=mode,
+                # Send the resolved key per-load so keyed modes match on it
+                # even if the table wasn't declared with a key (the server
+                # ignores it for replace/append). The create-time declaration
+                # is still kept (see ensure_managed_database) for future
+                # key-clustering/pruning.
+                key=primary_key,
+            )
+
         def _apply(api: HotdataClient, upload_table, mode: str) -> None:
             with _temp_parquet() as parquet_path:
                 write_table_parquet(upload_table, parquet_path)
-                upload_id = api.upload_parquet(parquet_path)
-                api.load_managed_table(
-                    contract.table_name,
-                    schema=contract.schema,
-                    upload_id=upload_id,
-                    mode=mode,
-                    # Send the resolved key per-load so keyed modes match on it
-                    # even if the table wasn't declared with a key (the server
-                    # ignores it for replace/append). The create-time declaration
-                    # is still kept (see ensure_managed_database) for future
-                    # key-clustering/pruning.
-                    key=primary_key,
-                )
+                _load_file(api, parquet_path, mode)
+
+        def _load_source(api: HotdataClient, mode: str) -> None:
+            if num_rows == 0:
+                # dlt writes an empty file with no row groups. Send what this
+                # destination always has for zero rows: one empty row group.
+                _apply(api, file_schema.empty_table(), mode)
+            else:
+                _load_file(api, self._file_path, mode)
 
         def _combine_and_replace(
             api: HotdataClient, combine_disposition: str, *, apply_hard_delete: bool = False
         ) -> None:
+            # Holds the existing table and this file in memory together, so it
+            # does not scale with either. Only keyless merge, insert-only and
+            # tables without a server-side key come here.
+            logger.warning(
+                "load: %s uses a client-side %s: the whole table and this file are"
+                " read into memory",
+                contract.table_name,
+                combine_disposition,
+            )
             existing = api.fetch_table(
                 schema=contract.schema,
                 table=contract.table_name,
@@ -350,12 +378,42 @@ class HotdataLoadJob(RunnableLoadJob):
             combined = combine_tables(
                 disposition=combine_disposition,
                 existing=existing,
-                incoming=batch_table,
+                incoming=read_whole_file(self._file_path),
                 primary_key=primary_key,
                 fallback_key="_dlt_id",
                 hard_delete_column=hard_delete_column if apply_hard_delete else None,
             )
             _apply(api, combined, "replace")
+
+        def _upsert_and_delete(api: HotdataClient, key: list[str]) -> None:
+            # Split the file a batch at a time: upsert the live rows, then delete
+            # the flagged rows by key (the delete file carries key columns only).
+            # NB: two separate loads, not atomic — a terminal failure between
+            # them can leave a partial state.
+            with (
+                open_parquet(self._file_path) as source,
+                _temp_parquet() as live_path,
+                _temp_parquet() as delete_path,
+            ):
+                live, deleted = split_hard_delete_file(
+                    source,
+                    column=hard_delete_column,
+                    key=key,
+                    live_path=live_path,
+                    delete_path=delete_path,
+                )
+                if live:
+                    # With nothing flagged the live rows are the whole file.
+                    _load_file(api, live_path if deleted else self._file_path, "upsert")
+                    if deleted:
+                        _load_file(api, delete_path, "delete")
+                elif not api.table_is_loaded(schema=contract.schema, table=contract.table_name):
+                    # Nothing live and a never-loaded table: there is nothing to
+                    # delete, and a delete there fails. A zero-row replace gives
+                    # the table its first load, empty.
+                    _apply(api, file_schema.empty_table(), "replace")
+                elif deleted:
+                    _load_file(api, delete_path, "delete")
 
         try:
             with _hotdata_api(self._config) as api:
@@ -376,30 +434,13 @@ class HotdataLoadJob(RunnableLoadJob):
                 # Keyless merge or insert-only fall back to a client-side
                 # combine + replace.
                 if disposition in ("append", "replace"):
-                    _apply(api, batch_table, "append")
+                    _load_source(api, "append")
                 elif disposition in ("merge", "upsert") and primary_key and not is_insert_only:
                     try:
                         if hard_delete_column is None:
-                            _apply(api, batch_table, "upsert")
+                            _load_source(api, "upsert")
                         else:
-                            # Split the batch: upsert the live rows, delete the
-                            # flagged rows by key (delete carries key columns only).
-                            # NB: two separate loads, not atomic — a terminal
-                            # failure between them can leave a partial state.
-                            to_upsert, to_delete = split_hard_delete(
-                                batch_table, hard_delete_column
-                            )
-                            if to_upsert.num_rows == 0:
-                                # All rows are deletes: no upsert to initialise the
-                                # table, so a native delete could hit a never-loaded
-                                # table (500). Route through combine + replace, which
-                                # handles empty (creates it empty) and populated (drops
-                                # the keys) alike.
-                                _combine_and_replace(api, "merge", apply_hard_delete=True)
-                            else:
-                                _apply(api, to_upsert, "upsert")
-                                if to_delete.num_rows:
-                                    _apply(api, to_delete.select(primary_key), "delete")
+                            _upsert_and_delete(api, primary_key)
                     except HotdataTerminalError as exc:
                         # Pre-key-support tables reject upsert/delete (no declared
                         # key) -> fall back to the combine + replace path.
@@ -419,7 +460,8 @@ class HotdataLoadJob(RunnableLoadJob):
         except HotdataTransientError as exc:
             raise DestinationTransientException(str(exc)) from exc
         except ValueError as exc:
-            # e.g. a null value in a key column surfaced by the client-side combine.
+            # e.g. a null value in a key column surfaced by the client-side combine,
+            # or a key column missing from the load file.
             raise DestinationTerminalException(str(exc)) from exc
 
 

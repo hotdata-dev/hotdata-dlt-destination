@@ -20,6 +20,12 @@ from hotdata_dlt_destination import job_client as jc
 from hotdata_dlt_destination.configuration import HotdataClientConfiguration, HotdataCredentials
 from hotdata_dlt_destination.errors import UNDEFINED_RELATION_MARKERS, HotdataTerminalError
 from hotdata_dlt_destination.job_client import HotdataJobClient, HotdataLoadJob, _declared_tables
+from hotdata_dlt_destination.merge import split_hard_delete_file
+from hotdata_dlt_destination.parquet import (
+    MAX_BATCH_ROWS,
+    iter_bounded_batches,
+    open_parquet,
+)
 
 
 def _make_fake_api_cls(store: dict[str, pa.Table]):
@@ -84,6 +90,9 @@ def _make_fake_api_cls(store: dict[str, pa.Table]):
                 # an unknown table has to look the same here so the production
                 # "nothing stored yet" path is what the tests exercise.
                 raise HotdataTerminalError(str(exc)) from exc
+
+        def table_is_loaded(self, *, schema, table):
+            return table in store
 
         def upload_parquet(self, path: str) -> str:
             self._pending = pq.read_table(path)
@@ -272,7 +281,12 @@ def _recording_api_cls(calls: dict, reject_mode: str | None = None):
         def fetch_table(self, *, schema, table):
             calls["fetches"] = calls.get("fetches", 0) + 1
 
+        def table_is_loaded(self, *, schema, table):
+            # A table is never-loaded unless the test says otherwise.
+            return calls.get("loaded", False)
+
         def upload_parquet(self, path: str) -> str:
+            calls.setdefault("upload_paths", []).append(path)
             self._pending = pq.read_table(path)
             return "upload_1"
 
@@ -434,9 +448,12 @@ def test_keyless_merge_hard_delete_excludes_flagged_rows(tmp_path, monkeypatch) 
     assert [r["id"] for r in dict(calls["uploads"])["replace"]] == [1]  # id=2 not written
 
 
-def test_merge_hard_delete_all_flagged_routes_to_replace(tmp_path, monkeypatch) -> None:
-    # Every row flagged -> no upsert to initialise the table, so route through
-    # combine + replace (a native delete could 500 on a never-loaded table).
+def test_merge_hard_delete_all_flagged_into_never_loaded_is_an_empty_replace(
+    tmp_path, monkeypatch
+) -> None:
+    # Every row flagged and the table never loaded: nothing to delete, and a
+    # native delete fails on a never-loaded table. A zero-row replace gives it
+    # its first load, without reading the table.
     calls: dict = {}
     monkeypatch.setattr(jc, "HotdataClient", _recording_api_cls(calls))
     path = _write_parquet(
@@ -444,9 +461,41 @@ def test_merge_hard_delete_all_flagged_routes_to_replace(tmp_path, monkeypatch) 
         [{"id": 1, "_dlt_id": "x", "deleted": True}, {"id": 2, "_dlt_id": "y", "deleted": True}],
     )
     HotdataLoadJob(path, _config(), _hd_table()).run()
-    assert calls["modes"] == ["replace"]  # not a native delete against a never-loaded table
-    assert dict(calls["uploads"])["replace"] == []  # all flagged -> empty result
-    assert calls.get("fetches", 0) == 1  # combine fetched existing (None here)
+    assert calls["modes"] == ["replace"]
+    assert dict(calls["uploads"])["replace"] == []
+    assert calls.get("fetches", 0) == 0
+
+
+def test_merge_hard_delete_all_flagged_into_loaded_is_a_native_delete(
+    tmp_path, monkeypatch
+) -> None:
+    # Every row flagged and the table loaded: delete the keys natively rather
+    # than download the table and replace it.
+    calls: dict = {"loaded": True}
+    monkeypatch.setattr(jc, "HotdataClient", _recording_api_cls(calls))
+    path = _write_parquet(
+        tmp_path,
+        [{"id": 1, "_dlt_id": "x", "deleted": True}, {"id": 2, "_dlt_id": "y", "deleted": True}],
+    )
+    HotdataLoadJob(path, _config(), _hd_table()).run()
+    assert calls["modes"] == ["delete"]
+    assert dict(calls["uploads"])["delete"] == [{"id": 1}, {"id": 2}]
+    assert calls.get("fetches", 0) == 0
+
+
+def test_merge_hard_delete_all_flagged_removes_keys_from_populated(tmp_path, monkeypatch) -> None:
+    store = {
+        "orders": pa.Table.from_pylist(
+            [
+                {"id": 1, "_dlt_id": "a", "deleted": False},
+                {"id": 2, "_dlt_id": "b", "deleted": False},
+            ]
+        )
+    }
+    monkeypatch.setattr(jc, "HotdataClient", _make_fake_api_cls(store))
+    path = _write_parquet(tmp_path, [{"id": 1, "_dlt_id": "x", "deleted": True}])
+    HotdataLoadJob(path, _config(), _hd_table()).run()
+    assert [r["id"] for r in store["orders"].to_pylist()] == [2]
 
 
 def test_insert_only_hard_delete_into_populated_excludes_flagged(tmp_path, monkeypatch) -> None:
@@ -1218,3 +1267,318 @@ def test_read_predicates_carry_plain_literals(monkeypatch) -> None:
     assert "'events'" in seen[0]
     assert "'h1'" in seen[1]
     assert "'p_1'" in seen[2]
+
+
+# --- streaming: the job's memory must not grow with the load file ---
+#
+# dlt can hand the destination a file that decodes to more than the machine
+# holds, so the native paths upload the file as it is and the hard-delete split
+# reads it a batch at a time.
+
+
+def _forbid_whole_file_reads(monkeypatch) -> None:
+    def refuse(path):
+        raise AssertionError(f"read {path} whole into memory")
+
+    monkeypatch.setattr(jc, "read_whole_file", refuse)
+
+
+def _write(tmp_path, table: pa.Table, *, row_group_size: int | None = None) -> str:
+    # RunnableLoadJob parses the file name as table_name.file_id.retry_count.file_format
+    path = str(tmp_path / "orders.abc123.0.parquet")
+    pq.write_table(table, path, row_group_size=row_group_size)
+    return path
+
+
+def _wide_rows(n: int, *, width: int, flagged_every: int | None = None) -> pa.Table:
+    return pa.table(
+        {
+            "id": list(range(n)),
+            "payload": [f"{i:08d}" + "x" * (width - 8) for i in range(n)],
+            "_dlt_id": [f"d{i}" for i in range(n)],
+            "deleted": [
+                flagged_every is not None and i % flagged_every == 0 for i in range(n)
+            ],
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("table_schema", "mode"),
+    [
+        ({"name": "orders", "write_disposition": "append"}, "append"),
+        ({"name": "orders", "write_disposition": "replace"}, "append"),
+        ({"name": "orders", "write_disposition": "merge", "primary_key": ["id"]}, "upsert"),
+    ],
+)
+def test_native_paths_upload_dlts_file_as_is(tmp_path, monkeypatch, table_schema, mode) -> None:
+    _forbid_whole_file_reads(monkeypatch)
+    calls: dict = {}
+    monkeypatch.setattr(jc, "HotdataClient", _recording_api_cls(calls))
+    path = _write(tmp_path, _wide_rows(3, width=64).drop_columns(["deleted"]))
+
+    HotdataLoadJob(path, _config(), table_schema).run()
+
+    assert calls["upload_paths"] == [path]  # the file itself, not a rewrite of it
+    assert calls["modes"] == [mode]
+    assert calls.get("fetches", 0) == 0
+
+
+def _batches(path: str, target: int) -> list[pa.RecordBatch]:
+    with open_parquet(path) as source:
+        return list(iter_bounded_batches(source, target_bytes=target))
+
+
+def test_bounded_batches_never_exceed_max_rows(tmp_path) -> None:
+    # 20k rows of one 1 KiB string: dictionary-encoded, so the footer says a few
+    # bytes a row. Batches stay at MAX_BATCH_ROWS however narrow the footer is.
+    n = 20_000
+    payload = pa.DictionaryArray.from_arrays(
+        pa.array([0] * n, pa.int32()), pa.array(["y" * 1024])
+    ).cast(pa.string())
+    table = pa.table({"id": list(range(n)), "payload": payload})
+    path = _write(tmp_path, table, row_group_size=5000)
+    batches = _batches(path, target=64 << 20)
+    assert sum(b.num_rows for b in batches) == n
+    assert max(b.num_rows for b in batches) == MAX_BATCH_ROWS
+
+
+def test_bounded_batches_size_a_wide_row_group_after_a_narrow_one(tmp_path) -> None:
+    # A payload that is short in early rows and wide later: the wide row group
+    # must be sized from its own width, not from the narrow rows read before it.
+    n, width, target = 2000, 16 * 1024, 1 << 20
+    schema = pa.schema([("id", pa.int64()), ("payload", pa.string())])
+    path = str(tmp_path / "orders.abc123.0.parquet")
+    with pq.ParquetWriter(path, schema) as writer:
+        writer.write_table(pa.table({"id": range(n), "payload": ["a"] * n}, schema=schema))
+        wide = [f"{i:08d}" + "x" * (width - 8) for i in range(n)]
+        writer.write_table(pa.table({"id": range(n, 2 * n), "payload": wide}, schema=schema))
+    batches = _batches(path, target)
+    assert sum(b.num_rows for b in batches) == 2 * n
+    assert max(b.nbytes for b in batches) <= 2 * target
+
+
+def test_bounded_batches_skip_empty_row_groups(tmp_path) -> None:
+    schema = pa.schema([("id", pa.int64())])
+    path = str(tmp_path / "orders.abc123.0.parquet")
+    with pq.ParquetWriter(path, schema) as writer:
+        writer.write_table(schema.empty_table())
+        writer.write_table(pa.table({"id": [1, 2, 3]}, schema=schema))
+    assert [b.num_rows for b in _batches(path, 1 << 20)] == [3]
+
+
+def test_batched_writer_closes_without_flushing_on_error(tmp_path) -> None:
+    from hotdata_dlt_destination.parquet import BatchedWriter
+
+    path = str(tmp_path / "out.parquet")
+    schema = pa.schema([("id", pa.int64())])
+    with pytest.raises(RuntimeError), BatchedWriter(path, schema, target_bytes=1 << 20) as writer:
+        writer.write(pa.record_batch({"id": [1, 2]}, schema=schema))
+        raise RuntimeError("boom")
+    # Closed and readable, with none of the pending rows written.
+    assert pq.read_table(path).num_rows == 0
+
+
+def test_split_writes_whole_row_groups_from_small_batches(tmp_path) -> None:
+    rows, target = 400, 1 << 20
+    path = _write(tmp_path, _wide_rows(rows, width=16 * 1024, flagged_every=4), row_group_size=rows)
+    live_path, delete_path = str(tmp_path / "live.parquet"), str(tmp_path / "delete.parquet")
+
+    with open_parquet(path) as source:
+        live, deleted = split_hard_delete_file(
+            source,
+            column="deleted",
+            key=["id"],
+            live_path=live_path,
+            delete_path=delete_path,
+            target_bytes=target,
+        )
+
+    assert (live, deleted) == (300, 100)
+    written = pq.ParquetFile(live_path).metadata
+    # About 4.7 MiB of live rows into 1 MiB row groups: several, none tiny.
+    assert 3 <= written.num_row_groups <= 6
+    live_table = pq.read_table(live_path)
+    assert live_table.column_names == ["id", "payload", "_dlt_id", "deleted"]
+    assert live_table.column("id").to_pylist() == [i for i in range(rows) if i % 4]
+    delete_table = pq.read_table(delete_path)
+    assert delete_table.column_names == ["id"]  # key columns only
+    assert delete_table.column("id").to_pylist() == list(range(0, rows, 4))
+
+
+@pytest.mark.parametrize(
+    ("values", "expected_deleted"),
+    [
+        # bool: True deletes; False and null do not.
+        ([True, False, None] * 700, [i for i in range(2100) if i % 3 == 0]),
+        # any other type: not-null deletes.
+        (["2026-01-01", None, None] * 700, [i for i in range(2100) if i % 3 == 0]),
+    ],
+)
+def test_split_applies_dlts_flag_rule_across_batches(tmp_path, values, expected_deleted) -> None:
+    n = len(values)
+    path = _write(tmp_path, pa.table({"id": list(range(n)), "deleted": values}), row_group_size=500)
+    with open_parquet(path) as source:
+        live, deleted = split_hard_delete_file(
+            source,
+            column="deleted",
+            key=["id"],
+            live_path=str(tmp_path / "live.parquet"),
+            delete_path=str(tmp_path / "delete.parquet"),
+            target_bytes=4096,  # many batches
+        )
+    assert deleted == len(expected_deleted) and live == n - deleted
+    assert pq.read_table(tmp_path / "delete.parquet").column("id").to_pylist() == expected_deleted
+
+
+def test_all_flagged_delete_falls_back_when_the_server_has_no_key(tmp_path, monkeypatch) -> None:
+    # A table from before server-side keys rejects the native delete; the job
+    # must fall back to the combine + replace, which drops the flagged keys.
+    calls: dict = {"loaded": True}
+    monkeypatch.setattr(jc, "HotdataClient", _recording_api_cls(calls, reject_mode="delete"))
+    path = _write_parquet(tmp_path, [{"id": 1, "_dlt_id": "x", "deleted": True}])
+    HotdataLoadJob(path, _config(), _hd_table()).run()
+    assert calls["modes"] == ["delete", "replace"]
+    assert calls.get("fetches", 0) == 1
+
+
+def test_split_refuses_a_key_column_missing_from_the_file(tmp_path, monkeypatch) -> None:
+    calls: dict = {}
+    monkeypatch.setattr(jc, "HotdataClient", _recording_api_cls(calls))
+    path = _write(tmp_path, pa.table({"other": [1], "deleted": [True]}))
+    with pytest.raises(DestinationTerminalException, match="not in the load file"):
+        HotdataLoadJob(path, _config(), _hd_table()).run()
+
+
+_PEAK_PROBE = """
+import sys
+import pyarrow as pa
+from hotdata_dlt_destination.merge import split_hard_delete_file
+from hotdata_dlt_destination.parquet import open_parquet
+path = sys.argv[1]
+with open_parquet(path) as source:
+    split_hard_delete_file(source, column="deleted", key=["id"], live_path=path + ".live",
+                           delete_path=path + ".delete", target_bytes=8 << 20)
+print(pa.default_memory_pool().max_memory())
+"""
+
+
+def _split_peak(path: str) -> int:
+    # A fresh process, so the pool's high-water mark is this split's alone.
+    import subprocess
+    import sys
+
+    out = subprocess.run(
+        [sys.executable, "-c", _PEAK_PROBE, path], capture_output=True, text=True, check=True
+    )
+    return int(out.stdout.strip())
+
+
+def test_split_memory_does_not_grow_with_the_file(tmp_path) -> None:
+    # Wide unique rows in one row group, the shape a whole-file read OOMs on.
+    width = 16 * 1024
+    peaks, decoded = [], []
+    for rows in (4000, 12000):
+        path = str(tmp_path / f"wide{rows}.parquet")
+        pq.write_table(_wide_rows(rows, width=width, flagged_every=4), path, row_group_size=rows)
+        peaks.append(_split_peak(path))
+        decoded.append(rows * width)
+    assert peaks[1] < peaks[0] * 1.25, peaks  # tripling the file barely moves the peak
+    assert peaks[1] < decoded[1] / 2, (peaks, decoded)
+
+
+def test_split_memory_is_bounded_for_dictionary_encoded_data(tmp_path) -> None:
+    # 400k rows of one 1 KiB string: about 1 MiB on disk and 3 MiB by the
+    # footer, but 400 MiB decoded. Sized by the footer alone, a batch would hold
+    # far more rows than its decoded width allows.
+    n = 400_000
+    payload = pa.DictionaryArray.from_arrays(
+        pa.array([0] * n, pa.int32()), pa.array(["y" * 1024])
+    ).cast(pa.string())
+    path = str(tmp_path / "low.parquet")
+    flags = [i % 4 == 0 for i in range(n)]
+    table = pa.table({"id": list(range(n)), "payload": payload, "deleted": flags})
+    pq.write_table(table, path, row_group_size=n)
+    assert _split_peak(path) < n * 1024 / 4
+
+
+def test_hard_delete_load_streams_and_applies(tmp_path, monkeypatch) -> None:
+    _forbid_whole_file_reads(monkeypatch)
+    store = {"orders": _wide_rows(50, width=16).slice(0, 40)}
+    monkeypatch.setattr(jc, "HotdataClient", _make_fake_api_cls(store))
+    # Rows 0..49 arrive; every third is a delete. Rows 40..49 are new.
+    path = _write(tmp_path, _wide_rows(50, width=16, flagged_every=3))
+
+    HotdataLoadJob(path, _config(), _hd_table()).run()
+
+    assert sorted(store["orders"].column("id").to_pylist()) == [i for i in range(50) if i % 3]
+
+
+def test_hard_delete_with_nothing_flagged_uploads_the_file_itself(tmp_path, monkeypatch) -> None:
+    calls: dict = {}
+    monkeypatch.setattr(jc, "HotdataClient", _recording_api_cls(calls))
+    path = _write(tmp_path, _wide_rows(5, width=16))  # no flagged rows
+    HotdataLoadJob(path, _config(), _hd_table()).run()
+    assert calls["modes"] == ["upsert"]
+    assert calls["upload_paths"] == [path]
+
+
+@pytest.mark.parametrize(
+    ("table_schema", "mode"),
+    [
+        ({"name": "orders", "write_disposition": "append"}, "append"),
+        ({"name": "orders", "write_disposition": "merge", "primary_key": ["id"]}, "upsert"),
+    ],
+)
+def test_empty_file_is_sent_with_one_empty_row_group(
+    tmp_path, monkeypatch, table_schema, mode
+) -> None:
+    # dlt writes an empty file with no row groups; what reaches the server for
+    # zero rows stays what this destination has always sent: one empty row group.
+    sent: list = []
+    calls: dict = {}
+    cls = _recording_api_cls(calls)
+
+    class Inspecting(cls):
+        def upload_parquet(self, path: str) -> str:
+            sent.append(pq.ParquetFile(path).metadata.num_row_groups)
+            return super().upload_parquet(path)
+
+    monkeypatch.setattr(jc, "HotdataClient", Inspecting)
+    path = str(tmp_path / "orders.abc123.0.parquet")
+    schema = pa.schema([("id", pa.int64()), ("_dlt_id", pa.string())])
+    pq.ParquetWriter(path, schema).close()
+    assert pq.ParquetFile(path).metadata.num_row_groups == 0
+
+    HotdataLoadJob(path, _config(), table_schema).run()
+
+    assert calls["modes"] == [mode]
+    assert sent == [1]
+    assert calls["upload_paths"] != [path]
+
+
+def test_client_side_combines_still_read_the_file(tmp_path, monkeypatch) -> None:
+    # insert-only has no native mode: it is the one path that reads the file
+    # whole, and it must keep working. id 1 exists, so only id 2 is inserted.
+    store = {"orders": _wide_rows(2, width=16).drop_columns(["deleted"])}
+    monkeypatch.setattr(jc, "HotdataClient", _make_fake_api_cls(store))
+    incoming = _wide_rows(3, width=16).drop_columns(["deleted"]).slice(1)
+    path = _write(tmp_path, incoming.set_column(1, "payload", pa.array(["new", "new"])))
+
+    table = {
+        "name": "orders",
+        "write_disposition": "merge",
+        "primary_key": ["id"],
+        "x-merge-strategy": "insert-only",
+    }
+    HotdataLoadJob(path, _config(), table).run()
+
+    rows = {r["id"]: r["payload"] for r in store["orders"].to_pylist()}
+    assert sorted(rows) == [0, 1, 2]
+    assert rows[1] != "new" and rows[2] == "new"  # existing row kept
+
+
+def test_destination_leaves_file_size_to_dlt() -> None:
+    # Splitting a load into several files makes merge results depend on dlt's
+    # file order, so the destination does not ask for it.
+    assert hotdata().capabilities().recommended_file_size is None

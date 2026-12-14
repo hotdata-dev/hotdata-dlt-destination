@@ -21,6 +21,12 @@ Changelog style — terse "bullet + brief why":
   **Breaking:**. See the released entries below for the target density.
 -->
 
+### Fixed
+
+- Loads no longer read each dlt file into memory: `append`, `replace` and keyed
+  `merge` upload it as is, and a `hard_delete` split streams it in batches; files of
+  wide rows OOM-killed the loader.
+
 ## [0.17.0] - 2026-10-01
 
 ### Fixed
