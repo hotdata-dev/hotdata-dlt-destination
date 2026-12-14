@@ -21,6 +21,8 @@ Changelog style — terse "bullet + brief why":
   **Breaking:**. See the released entries below for the target density.
 -->
 
+## [0.17.1] - 2026-12-14
+
 ### Fixed
 
 - Loads no longer read each dlt file into memory: `append`, `replace` and keyed
