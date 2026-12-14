@@ -1,10 +1,19 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TypeVar
 
 import pyarrow as pa
 import pyarrow.compute as pc
+import pyarrow.parquet as pq
 from dlt.common.schema import TTableSchema
+
+from hotdata_dlt_destination.parquet import (
+    BATCH_TARGET_BYTES,
+    BatchedWriter,
+    iter_bounded_batches,
+)
+
+_Rows = TypeVar("_Rows", pa.Table, pa.RecordBatch)
 
 SUPPORTED_WRITE_DISPOSITIONS = frozenset({"replace", "append", "merge", "upsert", "insert-only"})
 
@@ -53,7 +62,7 @@ def resolve_hard_delete_column(table: TTableSchema) -> str | None:
     return get_first_column_name_with_prop(table, "hard_delete")
 
 
-def _hard_delete_mask(table: pa.Table, column: str) -> pa.ChunkedArray:
+def _hard_delete_mask(table: pa.Table | pa.RecordBatch, column: str) -> pa.Array:
     # dlt's rule: a bool hard-delete column deletes the row on True; a column of
     # any other type deletes on NOT NULL. A null in a bool column is not a delete.
     col = table.column(column)
@@ -62,10 +71,41 @@ def _hard_delete_mask(table: pa.Table, column: str) -> pa.ChunkedArray:
     return pc.is_valid(col)
 
 
-def split_hard_delete(table: pa.Table, column: str) -> tuple[pa.Table, pa.Table]:
+def split_hard_delete(table: _Rows, column: str) -> tuple[_Rows, _Rows]:
     """Split ``table`` into (rows to upsert, rows to delete) by the hard-delete column."""
     deleted = _hard_delete_mask(table, column)
     return table.filter(pc.invert(deleted)), table.filter(deleted)
+
+
+def split_hard_delete_file(
+    source: pq.ParquetFile,
+    *,
+    column: str,
+    key: list[str],
+    live_path: str,
+    delete_path: str,
+    target_bytes: int = BATCH_TARGET_BYTES,
+) -> tuple[int, int]:
+    """Stream ``source`` into a file of live rows and a file of deleted keys.
+
+    Reads it in batches of about ``target_bytes`` (see ``iter_bounded_batches``),
+    so memory does not grow with the file. The live file keeps every column; the
+    delete file keeps only ``key``. Returns (live rows, deleted rows).
+    """
+    schema = source.schema_arrow
+    missing = [name for name in key if name not in schema.names]
+    if missing:
+        raise ValueError(f"Primary key column(s) {missing} are not in the load file")
+    key_schema = pa.schema([schema.field(name) for name in key])
+    with (
+        BatchedWriter(live_path, schema, target_bytes) as live_writer,
+        BatchedWriter(delete_path, key_schema, target_bytes) as delete_writer,
+    ):
+        for batch in iter_bounded_batches(source, target_bytes):
+            to_upsert, to_delete = split_hard_delete(batch, column)
+            live_writer.write(to_upsert)
+            delete_writer.write(to_delete.select(key))
+    return live_writer.rows, delete_writer.rows
 
 
 def row_key(row: dict[str, Any], keys: list[str]) -> tuple[Any, ...]:

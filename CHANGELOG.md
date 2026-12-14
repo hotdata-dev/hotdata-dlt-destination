@@ -21,6 +21,18 @@ Changelog style — terse "bullet + brief why":
   **Breaking:**. See the released entries below for the target density.
 -->
 
+### Changed
+
+- dlt now splits each table's load into ~128 MB files (override with `file_max_bytes`);
+  each file is one load, so a failed `replace` can leave earlier files loaded, and a
+  key repeated across files of one `merge` keeps the last file's row.
+
+### Fixed
+
+- Loads no longer read each dlt file into memory: `append`, `replace` and keyed
+  `merge` upload it as is, and a `hard_delete` split streams it in batches; files of
+  wide rows OOM-killed the loader.
+
 ## [0.17.0] - 2026-10-01
 
 ### Fixed
