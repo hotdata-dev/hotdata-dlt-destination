@@ -21,6 +21,11 @@ Changelog style — terse "bullet + brief why":
   **Breaking:**. See the released entries below for the target density.
 -->
 
+### Changed
+
+- `[ibis]` extra requires `hotdata-ibis>=0.8.1`, which admits `hotdata` 0.16; this
+  package's own lock moves to `hotdata` 0.16.
+
 ## [0.18.0] - 2026-12-20
 
 ### Changed
