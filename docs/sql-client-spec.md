@@ -340,14 +340,16 @@ Hotdata query/result SDK models. A minor bump on either side can change those
 shapes while the install still resolves. Caps convert that silent runtime break
 into a loud resolution or CI failure.
 
-**Why cap dlt — `dlt>=1.28.1,<1.29`.** We subclass dlt classes that are **not** part of its stable
+**Why cap dlt — `dlt>=1.33.0,<1.34`.** We subclass dlt classes that are **not** part of its stable
 public API: `dlt.destinations.sql_client.{SqlClientBase, DBApiCursorImpl, WithSqlClient}`. Their shape
 moves between dlt **minors** — method signatures, the cursor's `iter_arrow`/`iter_df` contract, even the
 import location of `WithSqlClient`. A minor bump can change the base-class contract out from under us.
-Built/verified against `dlt==1.28.1`.
+Built/verified against `dlt==1.33.0`. 1.33 added `include_existing_tables` to
+`update_stored_schema` and made `columns_to_arrow`'s `timestamp_timezone` required;
+`tests/test_contracts.py` checks every override against the dlt signature it replaces.
 
-**Why cap the Hotdata SDKs — `hotdata>=0.11,<0.12`,
-`hotdata-framework>=0.14.1,<0.15`.** The read path uses query/result API models,
+**Why cap the Hotdata SDKs — `hotdata>=0.11,<0.17`,
+`hotdata-framework>=0.14.2,<0.15`.** The read path uses query/result API models,
 managed-table layout metadata, and the framework load helpers that carry native
 append/delete/update/upsert support. These SDKs move quickly, so the destination
 tracks one tested minor at a time.
@@ -363,9 +365,9 @@ all: a transitive cap here bounds them whatever their own pin says.
 
 ```toml
 dependencies = [
-    "dlt>=1.28.1,<1.29",          # subclass dlt internals -> cap the minor
-    "hotdata>=0.11,<0.12",         # generated client: query/results APIs
-    "hotdata-framework>=0.14.1,<0.15",  # managed-table load and layout helpers
+    "dlt>=1.33.0,<1.34",          # subclass dlt internals -> cap the minor
+    "hotdata>=0.11,<0.17",         # generated client: query/results APIs
+    "hotdata-framework>=0.14.2,<0.15",  # managed-table load and layout helpers
     ...
 ]
 ```

@@ -21,6 +21,13 @@ Changelog style — terse "bullet + brief why":
   **Breaking:**. See the released entries below for the target density.
 -->
 
+### Changed
+
+- **Breaking:** requires `dlt>=1.33,<1.34` (was `>=1.28.1,<1.29`); 1.33 changed
+  `update_stored_schema` and `columns_to_arrow`, both now handled.
+- Allow `hotdata>=0.11,<0.17` (was `<0.12`); requires `hotdata-framework>=0.14.2`.
+- `[ibis]` extra moves to `hotdata-ibis>=0.8,<0.9`, which needs `hotdata` 0.15.
+
 ## [0.17.1] - 2026-12-14
 
 ### Fixed
