@@ -21,6 +21,8 @@ Changelog style — terse "bullet + brief why":
   **Breaking:**. See the released entries below for the target density.
 -->
 
+## [0.18.0] - 2026-12-20
+
 ### Changed
 
 - **Breaking:** requires `dlt>=1.33,<1.34` (was `>=1.28.1,<1.29`); 1.33 changed
