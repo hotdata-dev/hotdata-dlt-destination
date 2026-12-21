@@ -13,8 +13,9 @@ dependencies = [
     # The dataset read interface subclasses dlt internals (SqlClientBase,
     # DBApiCursorImpl, WithSqlClient) that shift between minor releases, so cap
     # the minor. The SDKs move fast too (QueryResult / query-path surface), so
-    # cap those to the current minor as well. See docs/sql-client-spec.md §11.
-    "dlt>=1.28.1,<1.29",
+    # cap those to the range of minors the suite has run against. See
+    # docs/sql-client-spec.md §11.
+    "dlt>=1.33.0,<1.34",
     # What the CODE needs: the `key` field on the managed-table decls
     # (hotdata 0.8.0) and the per-load `key` on load_managed_table plus
     # create_managed_database(keys=) / add_managed_table(key=) (framework 0.8.0),
@@ -40,8 +41,8 @@ dependencies = [
     # The cap stays at the minor for the reason above it, and widening it is
     # what lets a consumer of this package adopt a newer framework at all: a
     # transitive cap here is what blocks them, not their own pin.
-    "hotdata>=0.11,<0.12",
-    "hotdata-framework>=0.14.1,<0.15",
+    "hotdata>=0.11,<0.17",
+    "hotdata-framework>=0.14.2,<0.15",
     "pandas>=2.0",
     "pyarrow>=14",
 ]
@@ -50,12 +51,12 @@ dependencies = [
 # Live ibis backend for dataset().ibis(). Pulls the out-of-tree ibis.hotdata
 # backend and ibis itself; the base install stays ibis-free.
 #
-# hotdata-ibis caps `hotdata` (0.6 requires hotdata>=0.11,<0.12), and uv
+# hotdata-ibis caps `hotdata` (0.8 requires hotdata>=0.15,<0.16), and uv
 # resolves a project's own extras into one universal lockfile, so that cap bounds
 # `hotdata` in uv.lock here even for `uv sync` without `--extra ibis`. Bump the
 # two together. A plain `pip install` of the base package is unaffected — pip
 # reads an extra's requirements only when the extra is requested.
-ibis = ["hotdata-ibis>=0.6,<0.7", "ibis-framework>=12,<13"]
+ibis = ["hotdata-ibis>=0.8,<0.9", "ibis-framework>=12,<13"]
 
 [project.urls]
 Homepage = "https://hotdata.dev"

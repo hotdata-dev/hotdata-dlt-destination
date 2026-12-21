@@ -203,6 +203,18 @@ wheels = [
 ]
 
 [[package]]
+name = "croniter"
+version = "8.0.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "python-dateutil" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/6c/c7/5a95978dad202f9b403a7f7326c609f6502df4a4bfb0cbe99b4e846004ba/croniter-8.0.1.tar.gz", hash = "sha256:87c659e535f9b761726f2d8f116c73f954810d023ea37ba0e95d8b6d5a137b34", size = 165473, upload-time = "2026-12-20T19:50:50.78Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2f/a4/0762e60c2ea29bb5bc1e10aad800c3d9c025c9456ccf26e3e7303c966ce2/croniter-8.0.1-py3-none-any.whl", hash = "sha256:cabb366b6f8b60d6951de25c0acfc66bb77055c38118de652f34d8c2093c6ae6", size = 75980, upload-time = "2026-12-20T19:50:49.187Z" },
+]
+
+[[package]]
 name = "datafusion"
 version = "54.0.0"
 source = { registry = "https://pypi.org/simple" }
@@ -227,16 +239,18 @@ wheels = [
 
 [[package]]
 name = "dlt"
-version = "1.28.1"
+version = "1.33.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
+    { name = "croniter" },
     { name = "fsspec" },
     { name = "gitpython" },
     { name = "giturlparse" },
     { name = "humanize" },
     { name = "jsonpath-ng" },
-    { name = "orjson", marker = "(python_full_version >= '3.14' and platform_python_implementation == 'PyPy') or (python_full_version >= '3.14' and sys_platform == 'emscripten') or (platform_python_implementation != 'PyPy' and sys_platform != 'emscripten')" },
+    { name = "markdown-it-py" },
+    { name = "orjson", marker = "platform_python_implementation != 'PyPy' and sys_platform != 'emscripten'" },
     { name = "packaging" },
     { name = "pathvalidate" },
     { name = "pendulum" },
@@ -257,9 +271,9 @@ dependencies = [
     { name = "tzdata" },
     { name = "win-precise-time", marker = "python_full_version < '3.13' and os_name == 'nt'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a2/91/d1ba83149b894628fffbfab47509627e42625e562f01c892d238d02d9501/dlt-1.28.1.tar.gz", hash = "sha256:152adddcda24b57d6321100170c0aa11dfb45dd3cd71723b616d5c9bc46d4326", size = 1085998, upload-time = "2026-06-19T19:50:34.869Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/11/bd/ab4a545eb49ba9f56f6795244cfa5a38e71c81faa27f4cdf7a4f60b11760/dlt-1.33.0.tar.gz", hash = "sha256:0a107848a848b1924f40127f401a6b3288f384f92a3c49f6fadd3b258a429539", size = 1364246, upload-time = "2026-12-02T22:57:25.066Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6f/eb/cc49acdfe2beb1628b1b29bc93e6c5e78eee8641acfd5970b9d4f475c91c/dlt-1.28.1-py3-none-any.whl", hash = "sha256:d60751df25efb5c2243491b84d93ac179fa28b4766c05b3200be2caae54b5096", size = 1363623, upload-time = "2026-06-19T19:50:31.478Z" },
+    { url = "https://files.pythonhosted.org/packages/d0/20/84ea3d6ec5468e4f63535d8afd9b93a47ed02fff5db39f2dae1ae4640e6f/dlt-1.33.0-py3-none-any.whl", hash = "sha256:9eaca253a17af574e108abfc64cb2a5f1eccae765723f2e13c9a7e0c0a77dc7a", size = 1661465, upload-time = "2026-12-02T22:57:19.358Z" },
 ]
 
 [[package]]
@@ -306,7 +320,7 @@ wheels = [
 
 [[package]]
 name = "hotdata"
-version = "0.11.0"
+version = "0.15.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
@@ -314,9 +328,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "urllib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/1d/10/1a21c58de1fee8c63bf983db9531704e9b0611c63fd7a849a9ffdf9cc8c7/hotdata-0.11.0.tar.gz", hash = "sha256:a0e9fd242baa51b9350a969222319bcdf2c6ede1cf2e8a99e3f81d608af7b6fc", size = 207167, upload-time = "2026-09-18T20:58:41.802Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4d/19/228f3e26eae1c8ed4941fbd510c758eacad94a5fd6c6993ce10319ddc8a0/hotdata-0.15.1.tar.gz", hash = "sha256:ac1a57929ba37a10e5fd1c589b2c4c663bd4ebaf33eff56f319580ef82838742", size = 245116, upload-time = "2026-11-19T19:54:21.107Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ac/a4/cc71105c5971d29b40cfff76ab592fed95e1d433903631f9d2fccede50a4/hotdata-0.11.0-py3-none-any.whl", hash = "sha256:4ece2f43bac9a4f43ad32c305aa93042aa4a4f68a5bbdec4f2c6ae0b29f591d6", size = 292742, upload-time = "2026-09-18T20:58:40.049Z" },
+    { url = "https://files.pythonhosted.org/packages/7d/8a/2879eef8c20a9db317320f42ab85c9264197340db770b0f77789c76ec767/hotdata-0.15.1-py3-none-any.whl", hash = "sha256:de8ce1f9deb50259aa9817a851cd29a29c90963d31ab7e8804b9a0f29941cd3d", size = 348476, upload-time = "2026-11-19T19:54:19.584Z" },
 ]
 
 [[package]]
@@ -348,10 +362,10 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dlt", specifier = ">=1.28.1,<1.29" },
-    { name = "hotdata", specifier = ">=0.11,<0.12" },
-    { name = "hotdata-framework", specifier = ">=0.14.1,<0.15" },
-    { name = "hotdata-ibis", marker = "extra == 'ibis'", specifier = ">=0.6,<0.7" },
+    { name = "dlt", specifier = ">=1.33.0,<1.34" },
+    { name = "hotdata", specifier = ">=0.11,<0.17" },
+    { name = "hotdata-framework", specifier = ">=0.14.2,<0.15" },
+    { name = "hotdata-ibis", marker = "extra == 'ibis'", specifier = ">=0.8,<0.9" },
     { name = "ibis-framework", marker = "extra == 'ibis'", specifier = ">=12,<13" },
     { name = "pandas", specifier = ">=2.0" },
     { name = "pyarrow", specifier = ">=14" },
@@ -369,21 +383,21 @@ dev = [
 
 [[package]]
 name = "hotdata-framework"
-version = "0.14.1"
+version = "0.14.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "hotdata" },
     { name = "pandas" },
     { name = "pyarrow" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/40/4c/ae618b6b4a788aca6a9543b479e4aa05ecfd0666824ce0f8135ae5b659aa/hotdata_framework-0.14.1.tar.gz", hash = "sha256:3a6824127e9abddc2999ccefc823e45b537edd9259cb5d50d942cf004f92bf76", size = 140404, upload-time = "2026-10-01T17:07:15.656Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/16/83/332b6ecfc025408ecc97b3f577cf389ea525564ea3cdaa4ab168554e7ebd/hotdata_framework-0.14.2.tar.gz", hash = "sha256:3f1bf647188d3ad5085dc930aedb0642e808f638e83dec778f5542fc17e12fc3", size = 140450, upload-time = "2026-12-21T02:59:58.452Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/dd/ac/3ddfb3b7c6b9118ea5799fe94fe15c89c0a3ad838b4b52cdd4ed5e77477d/hotdata_framework-0.14.1-py3-none-any.whl", hash = "sha256:e1e52a093fa07bccc30bf4ae66d89bb74f4e9b25d1bf31c3cbf487c8e99dc428", size = 29054, upload-time = "2026-10-01T17:07:14.271Z" },
+    { url = "https://files.pythonhosted.org/packages/ce/cf/cf22ae1eb7eaa6138f3a6dbc9c32a10f3dd5bf402d0f8d190552fea826c0/hotdata_framework-0.14.2-py3-none-any.whl", hash = "sha256:d4bbba4ebe009665179cfd3a524101f98596e44edf2f42aa585bbf8b36564cad", size = 29055, upload-time = "2026-12-21T02:59:57.28Z" },
 ]
 
 [[package]]
 name = "hotdata-ibis"
-version = "0.6.0"
+version = "0.8.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "hotdata" },
@@ -393,9 +407,9 @@ dependencies = [
     { name = "pyarrow-hotfix" },
     { name = "sqlglot" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a6/fa/bb91fc802d3adc9a7c2c5916f0486b2af4c3464c95b7493433de646d6198/hotdata_ibis-0.6.0.tar.gz", hash = "sha256:4238b9ed7fee950a01e4ecd50b99f50bec6db55f40e5dc6081344a036d81fa91", size = 28596, upload-time = "2026-10-01T17:40:54.958Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/31/97/d2de19d15fb2f9dca1de8c9284fdc6acbac1f8b4982d0df9f3313320a4de/hotdata_ibis-0.8.0.tar.gz", hash = "sha256:5b22064f4e5ef8756958a40429de8a8b2fed5dd134576f5733f2a0df108e93a2", size = 35750, upload-time = "2026-11-29T20:21:32.882Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5f/a6/f6fb10233ab153030bb69fd7bb6961900a847883f5ef02eacf4a635b073c/hotdata_ibis-0.6.0-py3-none-any.whl", hash = "sha256:89faccffaf1af9f3b09ce64c441cc6bb65c2709155ab213e3f432a900aa3302a", size = 19835, upload-time = "2026-10-01T17:40:53.506Z" },
+    { url = "https://files.pythonhosted.org/packages/61/ca/65a556eccb1f3b22a131f624ec5ab6fc6f3fd55f0c2ca86c5e5b11029581/hotdata_ibis-0.8.0-py3-none-any.whl", hash = "sha256:d15f2d2fa001a5e8c99b69d6b1af02188cf8f11f27719d03c2697f7b24491bee", size = 24003, upload-time = "2026-11-29T20:21:31.654Z" },
 ]
 
 [[package]]
@@ -445,14 +459,11 @@ wheels = [
 
 [[package]]
 name = "jsonpath-ng"
-version = "1.7.0"
+version = "1.18.0"
 source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "ply" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/6d/86/08646239a313f895186ff0a4573452038eed8c86f54380b3ebac34d32fb2/jsonpath-ng-1.7.0.tar.gz", hash = "sha256:f6f5f7fd4e5ff79c785f1573b394043b39849fb2bb47bcead935d12b00beab3c", size = 37838, upload-time = "2024-10-11T15:41:42.404Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ad/cc/b4243831f3198f07f20a31342a78a21f8160d740b44886b63c0e8d55395c/jsonpath_ng-1.18.0.tar.gz", hash = "sha256:ea3d8ccfa32f16061d78faaae4a159078817a11be64ddd46481f4ff36d2b5be4", size = 124374, upload-time = "2026-12-14T18:28:54.284Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/35/5a/73ecb3d82f8615f32ccdadeb9356726d6cae3a4bbc840b437ceb95708063/jsonpath_ng-1.7.0-py3-none-any.whl", hash = "sha256:f3d7f9e848cba1b6da28c55b1c26ff915dc9e0b1ba7e752a53d6da8d5cbd00b6", size = 30105, upload-time = "2024-11-20T17:58:30.418Z" },
+    { url = "https://files.pythonhosted.org/packages/d6/77/626489efc6c6773bea612b93f9b8b4e817789c47251ec43a140948bb44f5/jsonpath_ng-1.18.0-py3-none-any.whl", hash = "sha256:9ac6c390bb4119d82504c047d430fb8785cb135458e5a1c2874a4246fa900f6a", size = 85212, upload-time = "2026-12-14T18:28:53.037Z" },
 ]
 
 [[package]]
@@ -919,15 +930,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/f9/e2/3e91f31a7d2b083fe6ef3fa267035b518369d9511ffab804f839851d2779/pluggy-1.6.0.tar.gz", hash = "sha256:7dcc130b76258d33b90f61b658791dede3486c3e6bfb003ee5c9bfb396dd22f3", size = 69412, upload-time = "2025-05-15T12:30:07.975Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/54/20/4d324d65cc6d9205fabedc306948156824eb9f0ee1633355a8f7ec5c66bf/pluggy-1.6.0-py3-none-any.whl", hash = "sha256:e920276dd6813095e9377c0bc5566d94c932c33b27a3e3945d8389c374dd4746", size = 20538, upload-time = "2025-05-15T12:30:06.134Z" },
-]
-
-[[package]]
-name = "ply"
-version = "3.11"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/e5/69/882ee5c9d017149285cab114ebeab373308ef0f874fcdac9beb90e0ac4da/ply-3.11.tar.gz", hash = "sha256:00c7c1aaa88358b9c765b6d3000c6eec0ba42abca5351b095321aef446081da3", size = 159130, upload-time = "2018-02-15T19:01:31.097Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/a3/58/35da89ee790598a0700ea49b2a66594140f44dec458c07e8e3d4979137fc/ply-3.11-py2.py3-none-any.whl", hash = "sha256:096f9b8350b65ebd2fd1346b12452efe5b9607f7482813ffca50c22722a807ce", size = 49567, upload-time = "2018-02-15T19:01:27.172Z" },
 ]
 
 [[package]]

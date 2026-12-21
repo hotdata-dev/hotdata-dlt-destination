@@ -3,7 +3,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/hotdata-dlt-destination.svg)](https://pypi.org/project/hotdata-dlt-destination/)
 [![Python versions](https://img.shields.io/pypi/pyversions/hotdata-dlt-destination.svg)](https://pypi.org/project/hotdata-dlt-destination/)
 [![CI](https://github.com/hotdata-dev/hotdata-dlt-destination/actions/workflows/ci.yml/badge.svg)](https://github.com/hotdata-dev/hotdata-dlt-destination/actions/workflows/ci.yml)
-[![dlt](https://img.shields.io/badge/dlt-1.28-blue.svg)](https://dlthub.com)
+[![dlt](https://img.shields.io/badge/dlt-1.33-blue.svg)](https://dlthub.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 Load data into [Hotdata](https://hotdata.dev) instant databases using [dlt](https://dlthub.com) — then read it back through dlt's standard dataset interface.

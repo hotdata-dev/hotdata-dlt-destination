@@ -570,6 +570,7 @@ class HotdataJobClient(JobClientBase, WithStateSync, WithSqlClient):
                 # so tables split across multiple parquet files keep all files —
                 # a per-file "replace" would leave only the last file's rows.
                 from dlt.common.libs.pyarrow import columns_to_arrow
+                from dlt.common.time import get_context_timezone_name
 
                 # Seeded tables go through the same path as truncated ones: a
                 # zero-row replace is exactly what both need, and keeping one loop
@@ -602,7 +603,11 @@ class HotdataJobClient(JobClientBase, WithStateSync, WithSqlClient):
                         api,
                         self.config,
                         managed_names[name],
-                        columns_to_arrow(columns, self.capabilities),
+                        # The timezone dlt's own parquet writer uses, so the
+                        # seeded schema matches the files the loads bring.
+                        columns_to_arrow(
+                            columns, self.capabilities, get_context_timezone_name()
+                        ),
                     )
         except HotdataTerminalError as exc:
             raise DestinationTerminalException(str(exc)) from exc
@@ -667,8 +672,14 @@ class HotdataJobClient(JobClientBase, WithStateSync, WithSqlClient):
         only_tables: Iterable[str] = None,
         expected_update: TSchemaTables = None,
         force: bool = False,
+        include_existing_tables: bool = False,
     ) -> TSchemaTables | None:
-        result = super().update_stored_schema(only_tables, expected_update, force)
+        # `include_existing_tables` (dlt 1.33) asks for missing columns on tables
+        # outside `only_tables` too. Hotdata adds columns as loads arrive, so
+        # there is no DDL to run for it here; it is passed through for the base.
+        result = super().update_stored_schema(
+            only_tables, expected_update, force, include_existing_tables
+        )
         try:
             self._write_schema_to_storage()
         except HotdataTerminalError as exc:
