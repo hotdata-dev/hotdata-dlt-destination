@@ -352,7 +352,8 @@ Built/verified against `dlt==1.33.0`. 1.33 added `include_existing_tables` to
 `hotdata-framework>=0.14.2,<0.15`.** The read path uses query/result API models,
 managed-table layout metadata, and the framework load helpers that carry native
 append/delete/update/upsert support. These SDKs move quickly, so the destination
-tracks one tested minor at a time.
+tracks a tested range of minors (hotdata 0.11–0.16 today) and widens it
+only after running the suite against each new one.
 
 The framework floor is ≥0.13 because every load on the `append`/`replace`
 path goes out as `mode="append"`, and an earlier framework runs an append at most
