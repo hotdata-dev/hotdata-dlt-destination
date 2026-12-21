@@ -51,12 +51,12 @@ dependencies = [
 # Live ibis backend for dataset().ibis(). Pulls the out-of-tree ibis.hotdata
 # backend and ibis itself; the base install stays ibis-free.
 #
-# hotdata-ibis caps `hotdata` (0.8 requires hotdata>=0.15,<0.16), and uv
+# hotdata-ibis caps `hotdata` (0.8.1 requires hotdata>=0.15,<0.17), and uv
 # resolves a project's own extras into one universal lockfile, so that cap bounds
 # `hotdata` in uv.lock here even for `uv sync` without `--extra ibis`. Bump the
 # two together. A plain `pip install` of the base package is unaffected — pip
 # reads an extra's requirements only when the extra is requested.
-ibis = ["hotdata-ibis>=0.8,<0.9", "ibis-framework>=12,<13"]
+ibis = ["hotdata-ibis>=0.8.1,<0.9", "ibis-framework>=12,<13"]
 
 [project.urls]
 Homepage = "https://hotdata.dev"
