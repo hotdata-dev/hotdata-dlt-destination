@@ -61,3 +61,34 @@ def test_table_contract_keeps_database_and_schema_verbatim() -> None:
     )
     assert contract.database_name == "my-hyphen-db"
     assert contract.schema == "Public-Schema"
+
+
+def test_overrides_of_dlt_methods_accept_every_parameter_the_base_takes():
+    """dlt calls these methods with its OWN signature. An override that drops a
+    parameter dlt has since added fails only when dlt passes it, deep in a real
+    load: dlt 1.33's loader calls `update_stored_schema(include_existing_tables=)`
+    and every in-memory test still passed. Check each override against the dlt
+    method it replaces, so the next added parameter fails here instead.
+    """
+    import inspect
+
+    from hotdata_dlt_destination.job_client import HotdataJobClient, HotdataLoadJob
+    from hotdata_dlt_destination.sql_client import HotdataCursor, HotdataSqlClient
+
+    missing = []
+    for cls in (HotdataJobClient, HotdataLoadJob, HotdataCursor, HotdataSqlClient):
+        dlt_bases = [b for b in cls.__mro__[1:] if b.__module__.startswith("dlt.")]
+        for name, override in vars(cls).items():
+            # Constructors are called by this package, not by dlt.
+            if name == "__init__" or not inspect.isfunction(override):
+                continue
+            base = next((b for b in dlt_bases if inspect.isfunction(b.__dict__.get(name))), None)
+            if base is None:
+                continue
+            ours = inspect.signature(override).parameters
+            if any(p.kind is p.VAR_KEYWORD for p in ours.values()):
+                continue
+            for param in inspect.signature(base.__dict__[name]).parameters:
+                if param not in ours and param not in ("args", "kwargs"):
+                    missing.append(f"{cls.__name__}.{name} lacks {param!r} (dlt {base.__name__})")
+    assert not missing, missing

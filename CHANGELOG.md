@@ -21,6 +21,30 @@ Changelog style — terse "bullet + brief why":
   **Breaking:**. See the released entries below for the target density.
 -->
 
+## [0.18.1] - 2026-12-21
+
+### Changed
+
+- `[ibis]` extra requires `hotdata-ibis>=0.8.1`, which admits `hotdata` 0.16; this
+  package's own lock moves to `hotdata` 0.16.
+
+## [0.18.0] - 2026-12-20
+
+### Changed
+
+- **Breaking:** requires `dlt>=1.33,<1.34` (was `>=1.28.1,<1.29`); 1.33 changed
+  `update_stored_schema` and `columns_to_arrow`, both now handled.
+- Allow `hotdata>=0.11,<0.17` (was `<0.12`); requires `hotdata-framework>=0.14.2`.
+- `[ibis]` extra moves to `hotdata-ibis>=0.8,<0.9`, which needs `hotdata` 0.15.
+
+## [0.17.1] - 2026-12-14
+
+### Fixed
+
+- Loads no longer read each dlt file into memory: `append`, `replace` and keyed
+  `merge` upload it as is, and a `hard_delete` split streams it in batches; files of
+  wide rows OOM-killed the loader.
+
 ## [0.17.0] - 2026-10-01
 
 ### Fixed
