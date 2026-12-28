@@ -1,0 +1,52 @@
+name: Temporary action bump test
+on:
+  push:
+    branches: ["claude/test-action-bumps"]
+permissions:
+  contents: read
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: true
+      - run: uv python install 3.12
+      - run: uv sync --locked --all-extras
+      - run: uv run pytest -q
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      sums: ${{ steps.s.outputs.sums }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - run: python --version | grep 'Python 3.12'
+      - run: python scripts/check-release.py
+      - run: python scripts/extract-changelog.py 0.18.1
+      - run: python -m pip install --upgrade build twine
+      - run: python -m build
+      - run: python -m twine check --strict dist/*
+      - id: s
+        run: echo "sums=$(cd dist && sha256sum * | base64 -w0)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: dist
+          path: dist/
+  download:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: dist
+          path: dist/
+      - run: |
+          ls -lR dist
+          cd dist && echo "${{ needs.build.outputs.sums }}" | base64 -d | tee /dev/stderr | sha256sum -c -
+          test "$(ls | wc -l)" = 2
