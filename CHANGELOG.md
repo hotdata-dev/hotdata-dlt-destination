@@ -21,6 +21,8 @@ Changelog style — terse "bullet + brief why":
   **Breaking:**. See the released entries below for the target density.
 -->
 
+## [0.18.2] - 2026-12-28
+
 ### Changed
 
 - Allow `dlt` 1.34 (`>=1.33,<1.35`, was `<1.34`); dlt 1.34 depends on `meteorjson`
