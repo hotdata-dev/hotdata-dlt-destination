@@ -42,10 +42,11 @@ contracts via `JobClientBase`, `WithStateSync`, and `WithSqlClient`:
 4. Instant database is resolved or created (`ensure_managed_database`, which declares any missing tables in place).
 5. Load path uses Hotdata managed-table operations:
    - `replace`: empty the target once per load package with a zero-row replace, then append each parquet batch
-   - `append`: upload the parquet batch and append it directly
-   - keyed `merge`: upload the parquet batch and apply server-side `upsert`
-   - keyed `merge` with `hard_delete`: split flagged rows into server-side delete and upsert operations
+   - `append`: upload dlt's parquet file as it is and append it
+   - keyed `merge`: upload dlt's parquet file as it is and apply server-side `upsert`
+   - keyed `merge` with `hard_delete`: stream the file, a batch at a time, into a live-rows file (`upsert`) and a key-only file of flagged rows (`delete`)
    - `insert-only` or keyless `merge`: fetch existing target rows, combine in Python, then replace the target
+   - Apart from those combines, the load job never decodes a whole file, so its memory does not grow with the size of a load.
 6. Schema version and load rows are written to the dlt bookkeeping tables on `update_stored_schema` / `complete_load`.
 
 ## Reliability model
@@ -60,6 +61,6 @@ contracts via `JobClientBase`, `WithStateSync`, and `WithSqlClient`:
 
 - A table's primary key and physical layout are fixed when the managed table is created. Changing dlt hints later does not rewrite the existing table definition.
 - `delete-insert`, `scd2`, staging datasets, DDL transactions, and `merge_key` are not supported.
-- `insert-only` and keyless `merge` still use a client-side combine and replace the target after reading current rows.
+- `insert-only` and keyless `merge` still use a client-side combine and replace the target after reading current rows, holding the table and the file in memory.
 - Use `declared_tables` for multi-table pipelines so every table is declared up front. A table that is missing on a later run is added to the existing database in place via `add_managed_table`.
 - `pipeline.dataset()` is destination readback. This package does not currently expose Hotdata managed tables as general-purpose dlt source resources.

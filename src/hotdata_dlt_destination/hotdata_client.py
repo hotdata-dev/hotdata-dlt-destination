@@ -473,6 +473,12 @@ class HotdataClient(ManagedDatabaseClient):
 
         return self._request_with_retry(operation)
 
+    def table_is_loaded(self, *, schema: str, table: str) -> bool:
+        """Has ``table`` taken its first load? A keyed delete needs one."""
+        return self._request_with_retry(
+            lambda: self._table_is_synced_for(self._require_db(), table, schema=schema)
+        )
+
     def fetch_table_rows(self, *, schema: str, table: str) -> list[dict]:
         result = self.fetch_table(schema=schema, table=table)
         return result.to_pylist() if result is not None else []
