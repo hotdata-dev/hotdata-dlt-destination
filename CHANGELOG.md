@@ -21,6 +21,8 @@ Changelog style — terse "bullet + brief why":
   **Breaking:**. See the released entries below for the target density.
 -->
 
+## [0.18.3] - 2026-12-29
+
 ### Fixed
 
 - Fix a data loss issue in replace loads where a column's type changes: other tables in
