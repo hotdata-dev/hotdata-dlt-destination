@@ -5,6 +5,7 @@ from typing import Any
 
 import pyarrow as pa
 from dlt.common import logger
+from dlt.common.data_writers.escape import escape_postgres_identifier
 from hotdata.api.databases_api import DatabasesApi
 from hotdata.arrow import ResultsApi as ArrowResultsApi
 from hotdata_framework.databases import ManagedDatabase, managed_database_from_detail
@@ -484,7 +485,10 @@ class HotdataClient(ManagedDatabaseClient):
             db = self._require_db()
             if not self._table_is_synced_for(db, table, schema=schema):
                 return None
-            sql = f'SELECT * FROM "{self.catalog}"."{schema}"."{table}"'
+            name = ".".join(
+                escape_postgres_identifier(part) for part in (self.catalog, schema, table)
+            )
+            sql = f"SELECT * FROM {name}"
             result_id = self._query_database_scoped(sql, database_id=db.id)
             if result_id is None:
                 return None
