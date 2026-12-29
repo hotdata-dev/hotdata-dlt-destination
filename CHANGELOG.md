@@ -28,6 +28,8 @@ Changelog style — terse "bullet + brief why":
 - Fix a data loss issue in replace loads where a column's type changes: other tables in
   that load, or the table itself, could be left empty. The load now stops before changing
   any table and names the column; upgrading is recommended if you use replace loads.
+- Escape quotes in table names when reading a table back, and raise clear errors instead of
+  failing an `assert` when given a non-string query or an unsupported client.
 
 ## [0.18.2] - 2026-12-28
 
