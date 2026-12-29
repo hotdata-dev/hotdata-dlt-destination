@@ -285,6 +285,9 @@ def _recording_api_cls(calls: dict, reject_mode: str | None = None):
             # A table is never-loaded unless the test says otherwise.
             return calls.get("loaded", False)
 
+        def stored_column_types(self, *, schema):
+            return {}
+
         def upload_parquet(self, path: str) -> str:
             calls.setdefault("upload_paths", []).append(path)
             self._pending = pq.read_table(path)

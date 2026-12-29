@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import tempfile
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
@@ -19,6 +20,8 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any
 
 from dlt.common import logger
+from dlt.common.configuration.container import Container
+from dlt.common.configuration.exceptions import ContextDefaultCannotBeCreated
 from dlt.common.destination import DestinationCapabilitiesContext
 from dlt.common.destination.client import (
     JobClientBase,
@@ -39,8 +42,16 @@ from dlt.common.schema.typing import (
     VERSION_TABLE_NAME,
     TTableSchema,
 )
+from dlt.common.storages.exceptions import CurrentLoadPackageStateNotAvailable
+from dlt.common.storages.load_package import (
+    LoadPackageStateInjectableContext,
+    ParsedLoadJobFileName,
+    commit_load_package_state,
+    destination_state,
+)
 from dlt.destinations.sql_client import SqlClientBase, WithSqlClient
 
+from hotdata_dlt_destination.column_types import arrow_types, find_refusals, listed_type
 from hotdata_dlt_destination.configuration import (
     HotdataClientConfiguration,
     validate_credentials,
@@ -270,6 +281,76 @@ def _upload_table(
         )
 
 
+# Where the load package remembers the tables it emptied, so that a resumed load
+# still knows.
+_EMPTIED_TABLES_KEY = "hotdata_emptied_tables"
+
+_TYPE_REFUSAL = re.compile(r"column '(.+?)' can't change type from (.+?) to (.+?) automatically")
+_UNCHANGED_CLAIM = re.compile(r"\s*The existing data is unchanged[^.]*\.")
+
+
+def _emptied_tables() -> list[str]:
+    """Tables this load package emptied, on this attempt or an earlier one."""
+    try:
+        return list(destination_state().get(_EMPTIED_TABLES_KEY, []))
+    except CurrentLoadPackageStateNotAvailable:
+        return []
+
+
+def _set_emptied_tables(tables: Iterable[str]) -> None:
+    # Outside a load package (a client driven directly) there is nowhere to keep it.
+    with contextlib.suppress(CurrentLoadPackageStateNotAvailable):
+        destination_state()[_EMPTIED_TABLES_KEY] = sorted(set(tables))
+        commit_load_package_state()
+
+
+def _emptied_note(tables: Iterable[str]) -> str:
+    return (
+        "This load had already emptied tables to replace them, and these may be empty or"
+        f" incomplete: {', '.join(sorted(tables))}."
+    )
+
+
+def _is_type_refusal(exc: Exception) -> bool:
+    return _TYPE_REFUSAL.search(str(exc)) is not None
+
+
+def _terminal_error(exc: Exception, table_name: str) -> DestinationTerminalException:
+    """The error for a refused load, true to what the load did before it.
+
+    The service describes the one request it refused, so its "existing data is
+    unchanged" is wrong once this load has emptied a table.
+    """
+    emptied = _emptied_tables()
+    if not emptied:
+        return DestinationTerminalException(str(exc))
+    if match := _TYPE_REFUSAL.search(str(exc)):
+        cause = f"column {match[1]!r} can't change type from {match[2]} to {match[3]}."
+    else:
+        cause = _UNCHANGED_CLAIM.sub("", str(exc))
+    return DestinationTerminalException(f"table {table_name!r}: {cause} {_emptied_note(emptied)}")
+
+
+def _package_file_types() -> dict[str, list[dict[str, str | None]]]:
+    """dlt table name -> the column types of each parquet file waiting to be loaded."""
+    try:
+        package = Container()[LoadPackageStateInjectableContext]
+    except ContextDefaultCannotBeCreated:
+        return {}
+    packages, load_id = package.storage, package.load_id
+    found: dict[str, list[dict[str, str | None]]] = {}
+    for file in packages.list_new_jobs(load_id):
+        job = ParsedLoadJobFileName.parse(file)
+        if job.file_format != "parquet" or _is_internal_table(job.table_name):
+            continue
+        path = packages.storage.make_full_path(
+            packages.get_new_job_file_path(load_id, os.path.basename(file))
+        )
+        with open_parquet(path) as footer:
+            found.setdefault(job.table_name, []).append(arrow_types(footer.schema_arrow))
+    return found
+
+
 class HotdataLoadJob(RunnableLoadJob):
     def __init__(
         self,
@@ -456,13 +537,24 @@ class HotdataLoadJob(RunnableLoadJob):
                         apply_hard_delete=hard_delete_column is not None,
                     )
         except HotdataTerminalError as exc:
-            raise DestinationTerminalException(str(exc)) from exc
+            error = _terminal_error(exc, contract.table_name)
+            # A reworded error replaces the service's text, so don't chain it.
+            raise error from (exc if str(error) == str(exc) else None)
         except HotdataTransientError as exc:
             raise DestinationTransientException(str(exc)) from exc
         except ValueError as exc:
             # e.g. a null value in a key column surfaced by the client-side combine,
             # or a key column missing from the load file.
             raise DestinationTerminalException(str(exc)) from exc
+
+    def failed_message(self) -> str:
+        # dlt reports the traceback, which ends with the cause. Lead with the
+        # cause so that a reader who gets a shortened message still sees it.
+        message = super().failed_message()
+        cause = self.exception()
+        if cause is None or message is None or message.startswith(str(cause)):
+            return message
+        return f"{cause}\n{message}"
 
 
 class HotdataJobClient(JobClientBase, WithStateSync, WithSqlClient):
@@ -578,6 +670,7 @@ class HotdataJobClient(JobClientBase, WithStateSync, WithSqlClient):
                 dlt_names_to_seed = {
                     n for n, managed in managed_names.items() if managed in seed
                 }
+                to_empty: dict[str, Any] = {}
                 for name in sorted(set(truncate_tables or ()) | dlt_names_to_seed):
                     if _is_internal_table(name) or name not in self.schema.tables:
                         continue
@@ -599,18 +692,81 @@ class HotdataJobClient(JobClientBase, WithStateSync, WithSqlClient):
                         # No complete columns -> nothing was ever loaded and a
                         # zero-column parquet is unwritable; nothing to empty.
                         continue
-                    _truncate_table(
-                        api,
-                        self.config,
-                        managed_names[name],
-                        # The timezone dlt's own parquet writer uses, so the
-                        # seeded schema matches the files the loads bring.
-                        columns_to_arrow(
-                            columns, self.capabilities, get_context_timezone_name()
-                        ),
+                    # The timezone dlt's own parquet writer uses, so the seeded
+                    # schema matches the files the loads bring.
+                    to_empty[name] = columns_to_arrow(
+                        columns, self.capabilities, get_context_timezone_name()
+                    )
+                # Seeds are new and hold nothing, so they need no check of their own.
+                if to_empty.keys() - dlt_names_to_seed:
+                    self._check_column_types(api, to_empty, managed_names)
+                for name, arrow_schema in to_empty.items():
+                    self._empty_table(
+                        api, managed_names[name], arrow_schema, seed=name in dlt_names_to_seed
                     )
         except HotdataTerminalError as exc:
             raise DestinationTerminalException(str(exc)) from exc
+
+    def _check_column_types(
+        self, api: HotdataClient, to_empty: dict[str, Any], managed_names: dict[str, str]
+    ) -> None:
+        """Stop a load the service would refuse for a column type, before it empties a table.
+
+        Emptying is one request per table and each file is appended on its own, so
+        a refusal part way leaves the tables before it empty. Append tables in the
+        same load are checked as well, because their refusal ends the load too.
+        Merge tables are not: the service converts those to the stored types.
+
+        If the stored types cannot be read, the load goes on and the service
+        decides, as for any type this check does not know.
+        """
+        try:
+            stored = {
+                table: {column: listed_type(name) for column, name in columns.items()}
+                for table, columns in api.stored_column_types(schema=self.config.schema).items()
+            }
+        except (HotdataTerminalError, HotdataTransientError) as exc:
+            logger.warning(
+                "hotdata: could not read the stored column types, so this replace load"
+                " starts without checking them: %s",
+                exc,
+            )
+            stored = {}
+        refusals = find_refusals(
+            stored=stored,
+            emptied_as={managed_names[name]: arrow_types(s) for name, s in to_empty.items()},
+            files={
+                managed_names[name]: types
+                for name, types in _package_file_types().items()
+                if name in managed_names
+                and resolve_write_disposition(
+                    self.prepare_load_table(name), self.config.write_disposition
+                )
+                in ("append", "replace")
+            },
+        )
+        if not refusals:
+            return
+        emptied = _emptied_tables()
+        raise DestinationTerminalException(
+            f"{'; '.join(refusals)}. "
+            + (_emptied_note(emptied) if emptied else "No table data was changed by this load.")
+        )
+
+    def _empty_table(
+        self, api: HotdataClient, table_name: str, arrow_schema: Any, *, seed: bool
+    ) -> None:
+        before = _emptied_tables()
+        if not seed:
+            # Recorded first: if the request is lost, the table may still be empty.
+            _set_emptied_tables([*before, table_name])
+        try:
+            _truncate_table(api, self.config, table_name, arrow_schema)
+        except HotdataTerminalError as exc:
+            if _is_type_refusal(exc):
+                _set_emptied_tables(before)
+            error = _terminal_error(exc, table_name)
+            raise error from (exc if str(error) == str(exc) else None)
 
     def is_storage_initialized(self) -> bool:
         with _hotdata_api(self.config) as api:
