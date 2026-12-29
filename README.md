@@ -491,6 +491,8 @@ See [docs/architecture.md](docs/architecture.md) and the [runbook](docs/runbook.
 
 The project uses [uv](https://docs.astral.sh/uv/) for dependency management.
 
+Development requires Python 3.12+; the package itself supports 3.11+.
+
 ```bash
 git clone https://github.com/hotdata-dev/hotdata-dlt-destination.git
 cd hotdata-dlt-destination
