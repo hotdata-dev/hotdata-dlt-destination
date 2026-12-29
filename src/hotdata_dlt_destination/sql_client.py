@@ -186,7 +186,8 @@ class HotdataSqlClient(SqlClientBase[HotdataClient]):
     @contextmanager
     @raise_database_error
     def execute_query(self, query: AnyStr, *args: Any, **kwargs: Any) -> Iterator[DBApiCursor]:
-        assert isinstance(query, str)
+        if not isinstance(query, str):
+            raise TypeError(f"expected a SQL string, got {type(query).__name__}")
         if args or kwargs:
             # Hotdata's query API takes a plain SQL string with no bind protocol.
             # The fluent/raw read path passes literal SQL (no args); base helpers

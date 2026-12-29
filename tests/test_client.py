@@ -387,6 +387,20 @@ def test_fetch_table_carries_database_scope(monkeypatch) -> None:
     client.close()
 
 
+def test_fetch_table_quotes_identifiers(monkeypatch) -> None:
+    _install_get_database(monkeypatch, {"db_1": _db("db_1")})
+    client = _client(_Runtime(existing_tables=['odd"name']), config=_cfg(database_id="db_1"))
+    queries: list[str] = []
+
+    def capture(sql: str, *, database_id: str) -> None:
+        queries.append(sql)
+
+    monkeypatch.setattr(client, "_query_database_scoped", capture)
+    client.fetch_table(schema="public", table='odd"name')
+    assert queries == ['SELECT * FROM "default"."public"."odd""name"']
+    client.close()
+
+
 def test_fetch_table_rows_skips_unsynced_tables(monkeypatch) -> None:
     _install_get_database(monkeypatch, {"db_1": _db("db_1")})
 
