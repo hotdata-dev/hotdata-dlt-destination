@@ -142,6 +142,25 @@ def test_execute_query_rejects_params() -> None:
         pass
 
 
+def test_execute_query_rejects_non_string_sql() -> None:
+    fake = FakeHotdataClient()
+    sc = _client(fake)
+    with (
+        pytest.raises(DatabaseTerminalException, match="expected a SQL string, got bytes"),
+        sc.execute_query(b"SELECT 1"),
+    ):
+        pass
+    assert fake.calls == []
+
+
+def test_ibis_connect_rejects_other_clients() -> None:
+    pytest.importorskip("ibis")
+    from hotdata_dlt_destination.ibis_backend import ibis_connect
+
+    with pytest.raises(TypeError, match="expected a HotdataJobClient, got object"):
+        ibis_connect(object())
+
+
 def test_catalog_and_qualified_name() -> None:
     sc = _client()
     assert sc.catalog_name() == '"default"'

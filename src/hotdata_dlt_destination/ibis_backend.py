@@ -31,7 +31,8 @@ def ibis_connect(client: JobClientBase) -> Any:
 
     from hotdata_dlt_destination.job_client import HotdataJobClient, _hotdata_api
 
-    assert isinstance(client, HotdataJobClient)
+    if not isinstance(client, HotdataJobClient):
+        raise TypeError(f"expected a HotdataJobClient, got {type(client).__name__}")
     config = client.config
 
     with _hotdata_api(config) as api:
