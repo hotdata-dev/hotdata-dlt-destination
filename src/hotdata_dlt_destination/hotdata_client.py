@@ -460,6 +460,25 @@ class HotdataClient(ManagedDatabaseClient):
             lambda: self._runtime.list_managed_tables(db, schema=schema)
         )
 
+    def stored_column_types(self, *, schema: str) -> dict[str, dict[str, str]]:
+        """Table -> column -> type name for every table in ``schema`` that holds data.
+
+        One listing request for up to 200 tables, whatever a load touches.
+        """
+        db = self._require_db()
+        tables = self._request_with_retry(
+            lambda: list(
+                self._runtime.iter_tables(
+                    connection_id=db.default_connection_id, include_columns=True
+                )
+            )
+        )
+        return {
+            t.table: {c.name: c.data_type for c in t.columns or []}
+            for t in tables
+            if t.var_schema == schema and t.synced
+        }
+
     def fetch_table(self, *, schema: str, table: str) -> pa.Table | None:
         def operation() -> pa.Table | None:
             db = self._require_db()

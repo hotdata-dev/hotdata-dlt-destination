@@ -10,6 +10,7 @@ schema-evolution recreate.
 from __future__ import annotations
 
 import datetime
+import json
 import re
 from types import SimpleNamespace
 
@@ -31,6 +32,48 @@ from hotdata_dlt_destination.hotdata_client import HotdataClient as RealHotdataC
 _ACTIVE: dict[str, InMemoryBackend] = {}
 
 
+def _service_type_name(t: pa.DataType) -> str:
+    """How the service's table listing spells a column type."""
+    if pa.types.is_decimal(t):
+        return f"Decimal{t.bit_width}({t.precision}, {t.scale})"
+    if pa.types.is_timestamp(t):
+        unit = t.unit.replace("us", "µs")
+        return f'Timestamp({unit}, "{t.tz}")' if t.tz else f"Timestamp({unit})"
+    if pa.types.is_floating(t):
+        return f"Float{t.bit_width}"
+    if pa.types.is_string(t) or pa.types.is_large_string(t):
+        return "Utf8View"
+    return {"bool": "Boolean", "date32[day]": "Date32"}.get(
+        str(t), str(t).replace("uint", "UInt").replace("int", "Int")
+    )
+
+
+def _check_service_type_rule(stored: pa.Schema, incoming: pa.Schema) -> None:
+    """The service keeps a column's type, apart from widening it."""
+    widening = [
+        [pa.int8(), pa.int16(), pa.int32(), pa.int64()],
+        [pa.uint8(), pa.uint16(), pa.uint32(), pa.uint64()],
+        [pa.float32(), pa.float64()],
+    ]
+    for new in incoming:
+        if new.name not in stored.names:
+            continue
+        old = stored.field(new.name).type
+        if old == new.type or any(
+            old in w and new.type in w and w.index(old) < w.index(new.type) for w in widening
+        ):
+            continue
+        message = (
+            f"column '{new.name}' can't change type from {old} to {new.type} automatically"
+            " — only widening to a larger compatible type is applied on a refresh or load."
+            " The existing data is unchanged and remains queryable. To switch this column"
+            " to the new type, drop and recreate the table."
+        )
+        raise ApiException(
+            status=409, body=json.dumps({"error": {"code": "CONFLICT", "message": message}})
+        )
+
+
 class InMemoryBackend:
     """Stands in for the hotdata-framework runtime client."""
 
@@ -50,6 +93,9 @@ class InMemoryBackend:
         self.uploads: dict[str, pa.Table] = {}
         self.results: dict[str, pa.Table] = {}
         self.load_counts: dict[tuple, int] = {}
+        # Column listings served, and an error to raise instead of serving one.
+        self.listing_reads = 0
+        self.listing_error: Exception | None = None
         self._n = 0
 
     def close(self) -> None:
@@ -62,8 +108,23 @@ class InMemoryBackend:
         return SimpleNamespace(
             id=database_id,
             description=self.id_to_name[database_id],
-            default_connection_id="conn",
+            default_connection_id=f"conn_{database_id}",
         )
+
+    def iter_tables(self, *, connection_id=None, include_columns=False, page_size=200):
+        self.listing_reads += 1
+        if self.listing_error is not None:
+            raise self.listing_error
+        name = self.id_to_name[connection_id.removeprefix("conn_")]
+        for t in sorted(self.declared.get(name, set())):
+            stored = self.tables.get((name, "public", t))
+            columns = [
+                SimpleNamespace(name=f.name, data_type=_service_type_name(f.type), nullable=True)
+                for f in (stored.schema if stored is not None else [])
+            ]
+            yield SimpleNamespace(
+                table=t, var_schema="public", synced=stored is not None, columns=columns
+            )
 
     def list_managed_tables(self, database, *, schema=None):
         database = getattr(database, "id", database)  # accept a resolved ManagedDatabase or id/name
@@ -90,7 +151,9 @@ class InMemoryBackend:
                 list((partition_by or {}).get(t, [])),
                 list((sorted_by or {}).get(t, [])),
             )
-        return SimpleNamespace(id=db_id, description=description, default_connection_id="conn")
+        return SimpleNamespace(
+            id=db_id, description=description, default_connection_id=f"conn_{db_id}"
+        )
 
     def delete_managed_database(self, name_or_id):
         name_or_id = getattr(name_or_id, "id", name_or_id)
@@ -129,6 +192,8 @@ class InMemoryBackend:
         self.load_counts[k] = self.load_counts.get(k, 0) + 1
         incoming = self.uploads[upload_id]
         existing = self.tables.get(k)
+        if existing is not None and mode in ("replace", "append"):
+            _check_service_type_rule(existing.schema, incoming.schema)
 
         if mode == "replace" or existing is None:
             result = incoming
